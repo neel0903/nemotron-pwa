@@ -3,8 +3,8 @@ import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
-// GitHub Pages serves the app from /<repo-name>/. Override with BASE_PATH if needed.
-const base = process.env.BASE_PATH ?? '/nemotron-pwa/'
+// Served from the root of nemo.neelptl.com. Override with BASE_PATH if needed.
+const base = process.env.BASE_PATH ?? '/'
 
 export default defineConfig({
   base,

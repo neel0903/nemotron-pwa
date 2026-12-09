@@ -33,7 +33,7 @@ React 19 · TypeScript · Vite 8 · Tailwind CSS v4 · vite-plugin-pwa (Workbox)
 
 ```bash
 npm install
-npm run dev        # http://localhost:5173/nemotron-pwa/
+npm run dev        # http://localhost:5173/
 npm run build      # production build in dist/
 npm run preview
 ```
@@ -43,4 +43,4 @@ npm run preview
 Pushing to `main` builds the app and deploys it to GitHub Pages through `.github/workflows/deploy.yml`.
 One-time step: **Repo → Settings → Pages → Source: GitHub Actions**.
 
-Site URL: `https://<user>.github.io/nemotron-pwa/`
+Site URL: `https://nemo.neelptl.com/`
