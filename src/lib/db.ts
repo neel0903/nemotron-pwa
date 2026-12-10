@@ -8,6 +8,17 @@ export interface Conversation {
   mode: Mode
   title: string
   devPreset?: string
+  spaceId?: string
+  createdAt: number
+  updatedAt: number
+}
+
+/** A saved workspace: instructions + reference files that every chat in it can use. */
+export interface Space {
+  id: string
+  name: string
+  instructions: string
+  files: Attachment[]
   createdAt: number
   updatedAt: number
 }
@@ -55,6 +66,7 @@ export const db = new Dexie('nemo-pwa') as Dexie & {
   todos: EntityTable<Todo, 'id'>
   notes: EntityTable<Note, 'id'>
   templates: EntityTable<Template, 'id'>
+  spaces: EntityTable<Space, 'id'>
 }
 
 db.version(1).stores({
@@ -63,6 +75,11 @@ db.version(1).stores({
   todos: 'id, done, due, createdAt',
   notes: 'id, pinned, updatedAt',
   templates: 'id, name',
+})
+
+db.version(2).stores({
+  conversations: 'id, mode, updatedAt, spaceId',
+  spaces: 'id, updatedAt',
 })
 
 export const uid = () => crypto.randomUUID()

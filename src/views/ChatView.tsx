@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Brain, ChevronDown, FileText, History, Mic, Paperclip, Plus, Send, Square, Trash2, X } from 'lucide-react'
+import { Brain, ChevronDown, FolderOpen, History, Mic, Paperclip, Plus, Send, Square, Trash2, X } from 'lucide-react'
 import { db, uid, type Message, type Mode } from '../lib/db'
 import { streamChat, systemPrompt, type ChatMsg } from '../lib/openrouter'
 import { CHAT_SYSTEM, DEV_PRESETS, devSystem } from '../lib/presets'
 import { useSettings } from '../lib/settings'
 import Markdown from '../components/Markdown'
 import { useVoice, voiceSupported } from '../lib/voice'
-import { ACCEPT, MAX_FILES, VISION_MODEL, formatSize, readAttachment, toContent, type Attachment } from '../lib/attachments'
+import { ACCEPT, MAX_FILES, VISION_MODEL, prependFiles, readAttachment, toContent, type Attachment } from '../lib/attachments'
+import { AttachmentChip, AttachmentList } from '../components/Attachments'
+import SpacesView from './SpacesView'
 
 interface Props {
   mode: Mode
@@ -31,6 +33,9 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
   const [input, setInput] = useState('')
   const [live, setLive] = useState<Live | null>(null)
   const [preset, setPreset] = useState(DEV_PRESETS[0].id)
+  const [spaceId, setSpaceId] = useState<string | undefined>(undefined) // for the next new chat
+  const [spacesOpen, setSpacesOpen] = useState(false)
+  const spaces = useLiveQuery(() => db.spaces.orderBy('updatedAt').reverse().toArray(), [])
   const abortRef = useRef<AbortController | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
@@ -75,6 +80,8 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
     [activeId],
   )
   const active = conversations?.find((c) => c.id === activeId)
+  const currentSpaceId = active ? active.spaceId : spaceId
+  const currentSpace = spaces?.find((sp) => sp.id === currentSpaceId)
 
   // Auto-scroll while streaming / on new messages
   useEffect(() => {
@@ -103,6 +110,7 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
         mode,
         title: (content || withFiles.map((f) => f.name).join(', ')).replace(/\s+/g, ' ').slice(0, 60),
         devPreset: mode === 'dev' ? preset : undefined,
+        spaceId,
         createdAt: now,
         updatedAt: now,
       })
@@ -119,16 +127,30 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
     await db.messages.add(userMsg)
 
     const history = await db.messages.where('conversationId').equals(convId).sortBy('createdAt')
-    const sys = systemPrompt(mode === 'dev' ? devSystem(preset) : CHAT_SYSTEM)
-    const payload: ChatMsg[] = [
-      sys,
-      ...history
-        .filter((m) => !m.error)
-        .slice(-HISTORY_LIMIT)
-        .map((m) => ({ role: m.role, content: toContent(m.content, m.attachments) }) as ChatMsg),
-    ]
+    const conv = await db.conversations.get(convId)
+    const space = conv?.spaceId ? await db.spaces.get(conv.spaceId) : undefined
+    let base = mode === 'dev' ? devSystem(preset) : CHAT_SYSTEM
+    if (space) {
+      base += `\n\nYou are working in the user's space “${space.name}”.`
+      if (space.instructions.trim()) base += `\nInstructions for this space:\n${space.instructions.trim()}`
+      if (space.files.length) base += `\nThe space's reference files are included at the start of the conversation. Use them to answer and say which file you used.`
+    }
+    const sys = systemPrompt(base)
+    const turns = history
+      .filter((m) => !m.error)
+      .slice(-HISTORY_LIMIT)
+      .map((m) => ({ role: m.role, content: toContent(m.content, m.attachments) }) as ChatMsg)
+    // The space's files ride along with the first message we send, every time.
+    const firstUser = turns.findIndex((t) => t.role === 'user')
+    if (space?.files.length && firstUser >= 0)
+      turns[firstUser] = {
+        ...turns[firstUser],
+        content: prependFiles(turns[firstUser].content, space.files, `Reference files from the space “${space.name}”:`),
+      }
+    const payload: ChatMsg[] = [sys, ...turns]
     // Pictures need a model that can see; switch automatically for this chat.
-    const hasImage = history.some((m) => m.attachments?.some((a) => a.kind === 'image'))
+    const hasImage =
+      history.some((m) => m.attachments?.some((a) => a.kind === 'image')) || !!space?.files.some((a) => a.kind === 'image')
     const model = hasImage ? VISION_MODEL : undefined
 
     const liveMsg: Live = { id: uid(), content: '', reasoning: '' }
@@ -213,8 +235,37 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
         </button>
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-medium">{title}</div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-3">
+            <div className="relative inline-flex items-center">
+              <FolderOpen size={12} className="pointer-events-none absolute left-0 text-mute" />
+              <select
+                value={currentSpaceId ?? ''}
+                disabled={!!activeId}
+                onChange={(e) => (e.target.value === '__manage' ? setSpacesOpen(true) : setSpaceId(e.target.value || undefined))}
+                className="max-w-[160px] appearance-none truncate bg-transparent pl-4 pr-4 text-xs text-mute outline-none disabled:opacity-80"
+                aria-label="Space"
+              >
+                <option value="" className="bg-panel">
+                  No space
+                </option>
+                {spaces?.map((sp) => (
+                  <option key={sp.id} value={sp.id} className="bg-panel">
+                    {sp.name}
+                  </option>
+                ))}
+                {activeId && currentSpaceId && !currentSpace && (
+                  <option value={currentSpaceId} className="bg-panel">
+                    Deleted space
+                  </option>
+                )}
+                <option value="__manage" className="bg-panel">
+                  Manage spaces…
+                </option>
+              </select>
+              {!activeId && <ChevronDown size={12} className="pointer-events-none absolute right-0 text-mute" />}
+            </div>
           {mode === 'dev' && (
-            <div className="relative mt-0.5 inline-flex items-center">
+            <div className="relative inline-flex items-center">
               <select
                 value={preset}
                 disabled={!!activeId}
@@ -230,7 +281,11 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
               <ChevronDown size={12} className="pointer-events-none absolute right-0 text-brand" />
             </div>
           )}
+          </div>
         </div>
+        <button onClick={() => setSpacesOpen(true)} className="rounded-lg p-2 text-mute hover:bg-panel" aria-label="Spaces">
+          <FolderOpen size={20} />
+        </button>
         <button onClick={newChat} className="rounded-lg p-2 text-mute hover:bg-panel" aria-label="New">
           <Plus size={20} />
         </button>
@@ -331,6 +386,18 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
         </div>
       </div>
 
+      {spacesOpen && (
+        <SpacesView
+          onClose={() => setSpacesOpen(false)}
+          onUse={(id) => {
+            setSpacesOpen(false)
+            setActiveId(null)
+            setSpaceId(id)
+            taRef.current?.focus()
+          }}
+        />
+      )}
+
       {/* History drawer */}
       {drawer && (
         <div className="fixed inset-0 z-40 flex" onClick={() => setDrawer(false)}>
@@ -356,11 +423,15 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
                     onClick={() => {
                       setActiveId(c.id)
                       if (c.devPreset) setPreset(c.devPreset)
+                      setSpaceId(c.spaceId)
                       setDrawer(false)
                     }}
                   >
                     {c.title}
-                    <div className="text-xs text-mute">{new Date(c.updatedAt).toLocaleString()}</div>
+                    <div className="truncate text-xs text-mute">
+                      {c.spaceId && `${spaces?.find((sp) => sp.id === c.spaceId)?.name ?? 'Deleted space'} · `}
+                      {new Date(c.updatedAt).toLocaleString()}
+                    </div>
                   </button>
                   <button onClick={() => deleteConv(c.id)} className="p-1 text-mute hover:text-red-400" aria-label="Delete">
                     <Trash2 size={15} />
@@ -441,46 +512,3 @@ function EmptyState({
   )
 }
 
-function AttachmentChip({ a, onRemove }: { a: Attachment; onRemove?: () => void }) {
-  return (
-    <div className="flex max-w-[220px] items-center gap-1.5 rounded-xl border border-line bg-panel py-1 pl-1 pr-2 text-xs">
-      {a.kind === 'image' ? (
-        <img src={a.dataUrl} alt="" className="h-8 w-8 rounded-lg object-cover" />
-      ) : (
-        <div className="grid h-8 w-8 place-items-center rounded-lg bg-white/5 text-brand">
-          <FileText size={16} />
-        </div>
-      )}
-      <div className="min-w-0">
-        <div className="truncate">{a.name}</div>
-        <div className="text-[10px] text-mute">
-          {a.kind === 'pdf' ? 'PDF' : a.kind === 'image' ? 'Picture' : 'Text'} · {formatSize(a.size)}
-        </div>
-      </div>
-      {onRemove && (
-        <button onClick={onRemove} className="ml-1 text-mute hover:text-white" aria-label={`Remove ${a.name}`}>
-          <X size={14} />
-        </button>
-      )}
-    </div>
-  )
-}
-
-function AttachmentList({ items }: { items: Attachment[] }) {
-  const images = items.filter((a) => a.kind === 'image')
-  const others = items.filter((a) => a.kind !== 'image')
-  return (
-    <>
-      {images.length > 0 && (
-        <div className="flex flex-wrap justify-end gap-1.5">
-          {images.map((a) => (
-            <img key={a.id} src={a.dataUrl} alt={a.name} className="max-h-48 max-w-[200px] rounded-xl border border-line object-cover" />
-          ))}
-        </div>
-      )}
-      {others.map((a) => (
-        <AttachmentChip key={a.id} a={a} />
-      ))}
-    </>
-  )
-}

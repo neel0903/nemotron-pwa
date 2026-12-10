@@ -84,14 +84,23 @@ const fence = (name: string) => {
 /** Builds the API message content for a message with attachments. */
 export function toContent(text: string, attachments?: Attachment[]): string | ContentPart[] {
   if (!attachments?.length) return text
+  return [...filesToParts(attachments), { type: 'text', text: text || 'Please look at the attached file(s).' }]
+}
+
+export function filesToParts(attachments: Attachment[]): ContentPart[] {
   const parts: ContentPart[] = []
   for (const a of attachments) {
     if (a.kind === 'text') parts.push({ type: 'text', text: `Attached file “${a.name}”:\n\`\`\`${fence(a.name)}\n${a.text}\n\`\`\`` })
     else if (a.kind === 'pdf') parts.push({ type: 'file', file: { filename: a.name, file_data: a.dataUrl! } })
     else parts.push({ type: 'image_url', image_url: { url: a.dataUrl! } })
   }
-  parts.push({ type: 'text', text: text || 'Please look at the attached file(s).' })
   return parts
+}
+
+/** Adds files that apply to the whole chat (e.g. a Space's files) in front of a message's content. */
+export function prependFiles(content: string | ContentPart[], files: Attachment[], intro: string): ContentPart[] {
+  const own: ContentPart[] = typeof content === 'string' ? [{ type: 'text', text: content }] : content
+  return [{ type: 'text', text: intro }, ...filesToParts(files), ...own]
 }
 
 export const formatSize = (n: number) =>

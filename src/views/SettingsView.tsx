@@ -55,6 +55,7 @@ export default function SettingsView() {
       todos: await db.todos.toArray(),
       notes: await db.notes.toArray(),
       templates: await db.templates.toArray(),
+      spaces: await db.spaces.toArray(),
     }
     const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
     const a = document.createElement('a')
@@ -67,12 +68,13 @@ export default function SettingsView() {
   const importData = async (file: File) => {
     try {
       const data = JSON.parse(await file.text())
-      await db.transaction('rw', [db.conversations, db.messages, db.todos, db.notes, db.templates], async () => {
+      await db.transaction('rw', [db.conversations, db.messages, db.todos, db.notes, db.templates, db.spaces], async () => {
         if (data.conversations) await db.conversations.bulkPut(data.conversations)
         if (data.messages) await db.messages.bulkPut(data.messages)
         if (data.todos) await db.todos.bulkPut(data.todos)
         if (data.notes) await db.notes.bulkPut(data.notes)
         if (data.templates) await db.templates.bulkPut(data.templates)
+        if (data.spaces) await db.spaces.bulkPut(data.spaces)
       })
       alert('Backup restored.')
     } catch {
@@ -81,7 +83,7 @@ export default function SettingsView() {
   }
 
   const wipe = async () => {
-    if (!confirm('Delete all chats, notes, to-dos and custom templates on this device?')) return
+    if (!confirm('Delete all chats, spaces, notes, to-dos and custom templates on this device?')) return
     await db.delete()
     location.reload()
   }
