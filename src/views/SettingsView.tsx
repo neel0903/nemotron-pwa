@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react'
-import { Download, Eye, EyeOff, ExternalLink, KeyRound, Loader2, Lock, Upload } from 'lucide-react'
+import { Download, Eye, EyeOff, ExternalLink, KeyRound, Loader2, Lock, Mic, Upload } from 'lucide-react'
 import { db } from '../lib/db'
 import { complete } from '../lib/openrouter'
 import { lock, MODEL_OPTIONS, saveSettings, useSettings, type Settings } from '../lib/settings'
-import { decryptKey, encryptKey } from '../lib/vault'
+import { encryptKey } from '../lib/vault'
+import { VOICE_LANGS, voiceSupported } from '../lib/voice'
 
 const maskKey = (k: string) => `${k.slice(0, 8)}••••••••${k.slice(-4)}`
 
@@ -16,38 +17,24 @@ export default function SettingsView() {
   const [draft, setDraft] = useState('')
   const [pass, setPass] = useState<{ a: string; b: string; busy: boolean; msg?: string }>({ a: '', b: '', busy: false })
 
-  const saveKey = (e: React.FormEvent) => {
+  const saveKey = async (e: React.FormEvent) => {
     e.preventDefault()
-    saveSettings({ apiKey: draft.trim(), apiKeyEnc: undefined })
+    const key = draft.trim()
+    if (!key.startsWith('sk-or-')) return setPass({ ...pass, msg: 'That doesn’t look like an OpenRouter key (it starts with sk-or-).' })
+    if (pass.a.length < 6) return setPass({ ...pass, msg: 'Use a passcode of at least 6 characters.' })
+    if (pass.a !== pass.b) return setPass({ ...pass, msg: 'The passcodes don’t match.' })
+    setPass({ ...pass, busy: true, msg: undefined })
+    const apiKeyEnc = await encryptKey(pass.a, key)
+    saveSettings({ apiKey: key, apiKeyEnc })
     setDraft('')
     setShow(false)
+    setPass({ a: '', b: '', busy: false })
   }
 
   const removeKey = () => {
     if (!confirm('Remove the saved API key from this device?')) return
     saveSettings({ apiKey: '', apiKeyEnc: undefined })
     setTest({ busy: false })
-  }
-
-  const setPasscode = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (pass.a.length < 6) return setPass({ ...pass, msg: 'Use at least 6 characters.' })
-    if (pass.a !== pass.b) return setPass({ ...pass, msg: 'The passcodes don’t match.' })
-    setPass({ ...pass, busy: true, msg: undefined })
-    const apiKeyEnc = await encryptKey(pass.a, s.apiKey)
-    saveSettings({ apiKeyEnc })
-    setPass({ a: '', b: '', busy: false })
-  }
-
-  const turnOffPasscode = async () => {
-    const code = prompt('Enter your passcode to turn it off:')
-    if (!code || !s.apiKeyEnc) return
-    try {
-      await decryptKey(code, s.apiKeyEnc)
-      saveSettings({ apiKeyEnc: undefined })
-    } catch {
-      alert('Wrong passcode.')
-    }
   }
 
   const testKey = async () => {
@@ -114,8 +101,8 @@ export default function SettingsView() {
             </button>
           </div>
         ) : (
-          <form onSubmit={saveKey} className="flex gap-2">
-            <div className="relative flex-1">
+          <form onSubmit={saveKey} className="space-y-2">
+            <div className="relative">
               <input
                 type={show ? 'text' : 'password'}
                 value={draft}
@@ -129,9 +116,30 @@ export default function SettingsView() {
                 {show ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
             </div>
-            <button type="submit" disabled={!draft.trim()} className="rounded-xl bg-brand px-4 text-sm font-semibold text-ink disabled:opacity-40">
-              Save
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={pass.a}
+              onChange={(e) => setPass({ ...pass, a: e.target.value })}
+              placeholder="Choose a passcode (6+ characters)"
+              className={field}
+            />
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={pass.b}
+              onChange={(e) => setPass({ ...pass, b: e.target.value })}
+              placeholder="Repeat passcode"
+              className={field}
+            />
+            <button
+              type="submit"
+              disabled={!draft.trim() || pass.busy}
+              className="flex items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-sm font-semibold text-ink disabled:opacity-40"
+            >
+              {pass.busy && <Loader2 size={14} className="animate-spin" />} Save key
             </button>
+            {pass.msg && <p className="text-xs text-red-400">{pass.msg}</p>}
           </form>
         )}
         <div className="mt-2 flex items-center gap-3 text-xs">
@@ -149,54 +157,38 @@ export default function SettingsView() {
         </p>
       </section>
 
-      {s.apiKey && (
+      {s.apiKeyEnc && (
         <section>
           <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold">
             <Lock size={14} /> Passcode lock
           </h3>
-          {s.apiKeyEnc ? (
-            <>
-              <p className="mb-2 text-xs text-mute">
-                On. Your key is stored encrypted and Nemo locks after 5 minutes in the background.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <button onClick={lock} className="rounded-lg border border-line px-3 py-2 text-sm">
-                  Lock now
-                </button>
-                <button onClick={turnOffPasscode} className="rounded-lg px-3 py-2 text-sm text-red-400">
-                  Turn off passcode
-                </button>
-              </div>
-            </>
-          ) : (
-            <form onSubmit={setPasscode} className="space-y-2">
-              <p className="text-xs text-mute">
-                Encrypts your key so anyone who picks up your phone can’t use or copy it. Use at least 6 characters.
-              </p>
-              <input
-                type="password"
-                autoComplete="new-password"
-                value={pass.a}
-                onChange={(e) => setPass({ ...pass, a: e.target.value })}
-                placeholder="New passcode"
-                className={field}
-              />
-              <input
-                type="password"
-                autoComplete="new-password"
-                value={pass.b}
-                onChange={(e) => setPass({ ...pass, b: e.target.value })}
-                placeholder="Repeat passcode"
-                className={field}
-              />
-              <button type="submit" disabled={pass.busy} className="flex items-center gap-1.5 rounded-lg bg-brand px-3 py-2 text-sm font-semibold text-ink disabled:opacity-40">
-                {pass.busy && <Loader2 size={14} className="animate-spin" />} Turn on passcode
-              </button>
-              {pass.msg && <p className="text-xs text-red-400">{pass.msg}</p>}
-            </form>
-          )}
+          <p className="mb-2 text-xs text-mute">
+            On. Your key is stored encrypted. Nemo asks for the passcode each time it opens and after 5 minutes in the background. To change the
+            passcode, remove the key and save it again.
+          </p>
+          <button onClick={lock} className="rounded-lg border border-line px-3 py-2 text-sm">
+            Lock now
+          </button>
         </section>
       )}
+
+      <section>
+        <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold">
+          <Mic size={14} /> Voice input language
+        </h3>
+        <select value={s.voiceLang} onChange={(e) => saveSettings({ voiceLang: e.target.value })} className={field}>
+          {VOICE_LANGS.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.label}
+            </option>
+          ))}
+        </select>
+        <p className="mt-1 text-xs text-mute">
+          {voiceSupported
+            ? 'Tap the mic in the chat box to talk. Your phone turns speech into text before anything is sent.'
+            : 'This browser has no built-in voice input — use the mic on your keyboard instead.'}
+        </p>
+      </section>
 
       <section>
         <h3 className="mb-2 text-sm font-semibold">Model</h3>

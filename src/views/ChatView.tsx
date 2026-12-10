@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Brain, ChevronDown, History, Plus, Send, Square, Trash2, X } from 'lucide-react'
+import { Brain, ChevronDown, History, Mic, Plus, Send, Square, Trash2, X } from 'lucide-react'
 import { db, uid, type Message, type Mode } from '../lib/db'
 import { streamChat, systemPrompt, type ChatMsg } from '../lib/openrouter'
 import { CHAT_SYSTEM, DEV_PRESETS, devSystem } from '../lib/presets'
 import { useSettings } from '../lib/settings'
 import Markdown from '../components/Markdown'
+import { useVoice, voiceSupported } from '../lib/voice'
 
 interface Props {
   mode: Mode
@@ -33,6 +34,17 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
   const scrollRef = useRef<HTMLDivElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
 
+  const resize = () => {
+    const el = taRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = Math.min(el.scrollHeight, 180) + 'px'
+  }
+  const voice = useVoice(settings.voiceLang, (text) => {
+    setInput(text)
+    requestAnimationFrame(resize)
+  })
+
   const conversations = useLiveQuery(
     () => db.conversations.where('mode').equals(mode).reverse().sortBy('updatedAt'),
     [mode],
@@ -52,6 +64,7 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
   const send = async (text: string, forceNew = false) => {
     const content = text.trim()
     if (!content || live) return
+    voice.stop(true)
     if (!settings.apiKey) {
       goSettings()
       return
@@ -217,14 +230,14 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
 
       {/* Composer */}
       <div className="border-t border-line p-2">
+        {voice.error && <p className="mx-auto mb-1 max-w-3xl px-1 text-xs text-red-400">{voice.error}</p>}
         <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-2xl border border-line bg-panel px-3 py-2">
           <textarea
             ref={taRef}
             value={input}
             onChange={(e) => {
               setInput(e.target.value)
-              e.target.style.height = 'auto'
-              e.target.style.height = Math.min(e.target.scrollHeight, 180) + 'px'
+              resize()
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !('ontouchstart' in window)) {
@@ -233,9 +246,18 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
               }
             }}
             rows={1}
-            placeholder={mode === 'dev' ? 'Paste code, an error, or ask…' : 'Message Nemo…'}
+            placeholder={voice.listening ? 'Listening…' : mode === 'dev' ? 'Paste code, an error, or ask…' : 'Message Nemo…'}
             className="max-h-44 flex-1 resize-none bg-transparent py-1 text-sm outline-none placeholder:text-mute"
           />
+          {voiceSupported && !live && (
+            <button
+              onClick={() => (voice.listening ? voice.stop() : voice.start(input))}
+              className={`rounded-full p-2 ${voice.listening ? 'animate-pulse bg-red-500 text-white' : 'text-mute hover:text-white'}`}
+              aria-label={voice.listening ? 'Stop voice input' : 'Voice input'}
+            >
+              <Mic size={16} />
+            </button>
+          )}
           {live ? (
             <button onClick={() => abortRef.current?.abort()} className="rounded-full bg-white/10 p-2" aria-label="Stop">
               <Square size={16} />

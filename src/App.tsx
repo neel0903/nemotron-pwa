@@ -5,6 +5,7 @@ import PlannerView from './views/PlannerView'
 import PromptsView from './views/PromptsView'
 import SettingsView from './views/SettingsView'
 import LockScreen from './components/LockScreen'
+import SetPasscode from './components/SetPasscode'
 import { isLocked, lock, useSettings } from './lib/settings'
 import type { Mode } from './lib/db'
 
@@ -36,6 +37,7 @@ export default function App() {
   }, [])
 
   if (isLocked(settings)) return <LockScreen />
+  if (settings.apiKey && !settings.apiKeyEnc) return <SetPasscode />
 
   return (
     <div className="safe-top flex h-full flex-col">

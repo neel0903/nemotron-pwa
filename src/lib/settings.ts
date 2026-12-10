@@ -8,6 +8,7 @@ export interface Settings {
   reasoning: 'off' | 'low' | 'medium' | 'high'
   temperature: number
   userContext: string // short "about me" added to every system prompt
+  voiceLang: string
 }
 
 export const FREE_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free'
@@ -25,6 +26,7 @@ const DEFAULTS: Settings = {
   reasoning: 'medium',
   temperature: 0.6,
   userContext: '',
+  voiceLang: 'en-US',
 }
 
 function read(): Settings {
