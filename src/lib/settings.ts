@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from 'react'
+import type { EncryptedKey } from './vault'
 
 export interface Settings {
-  apiKey: string
+  apiKey: string // when apiKeyEnc is set, this lives in memory only (after unlock)
+  apiKeyEnc?: EncryptedKey // passcode-encrypted key
   model: string
   reasoning: 'off' | 'low' | 'medium' | 'high'
   temperature: number
@@ -44,11 +46,22 @@ export function getSettings() {
 export function saveSettings(patch: Partial<Settings>) {
   current = { ...current, ...patch }
   try {
-    localStorage.setItem(KEY, JSON.stringify(current))
+    // Never write the readable key to storage when a passcode protects it.
+    const stored = current.apiKeyEnc ? { ...current, apiKey: '' } : current
+    localStorage.setItem(KEY, JSON.stringify(stored))
   } catch {
     /* storage unavailable — keep in memory */
   }
   listeners.forEach((l) => l())
+}
+
+/** Locked = a passcode protects the key and it has not been unlocked this session. */
+export function isLocked(s: Settings = current) {
+  return !!s.apiKeyEnc && !s.apiKey
+}
+
+export function lock() {
+  if (current.apiKeyEnc) saveSettings({ apiKey: '' })
 }
 
 export function useSettings() {

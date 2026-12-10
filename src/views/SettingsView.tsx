@@ -1,8 +1,11 @@
 import { useRef, useState } from 'react'
-import { Download, Eye, EyeOff, ExternalLink, Loader2, Upload } from 'lucide-react'
+import { Download, Eye, EyeOff, ExternalLink, KeyRound, Loader2, Lock, Upload } from 'lucide-react'
 import { db } from '../lib/db'
 import { complete } from '../lib/openrouter'
-import { MODEL_OPTIONS, saveSettings, useSettings, type Settings } from '../lib/settings'
+import { lock, MODEL_OPTIONS, saveSettings, useSettings, type Settings } from '../lib/settings'
+import { decryptKey, encryptKey } from '../lib/vault'
+
+const maskKey = (k: string) => `${k.slice(0, 8)}••••••••${k.slice(-4)}`
 
 export default function SettingsView() {
   const s = useSettings()
@@ -10,6 +13,42 @@ export default function SettingsView() {
   const [test, setTest] = useState<{ busy: boolean; msg?: string; ok?: boolean }>({ busy: false })
   const fileRef = useRef<HTMLInputElement>(null)
   const custom = !MODEL_OPTIONS.some((m) => m.id === s.model)
+  const [draft, setDraft] = useState('')
+  const [pass, setPass] = useState<{ a: string; b: string; busy: boolean; msg?: string }>({ a: '', b: '', busy: false })
+
+  const saveKey = (e: React.FormEvent) => {
+    e.preventDefault()
+    saveSettings({ apiKey: draft.trim(), apiKeyEnc: undefined })
+    setDraft('')
+    setShow(false)
+  }
+
+  const removeKey = () => {
+    if (!confirm('Remove the saved API key from this device?')) return
+    saveSettings({ apiKey: '', apiKeyEnc: undefined })
+    setTest({ busy: false })
+  }
+
+  const setPasscode = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (pass.a.length < 6) return setPass({ ...pass, msg: 'Use at least 6 characters.' })
+    if (pass.a !== pass.b) return setPass({ ...pass, msg: 'The passcodes don’t match.' })
+    setPass({ ...pass, busy: true, msg: undefined })
+    const apiKeyEnc = await encryptKey(pass.a, s.apiKey)
+    saveSettings({ apiKeyEnc })
+    setPass({ a: '', b: '', busy: false })
+  }
+
+  const turnOffPasscode = async () => {
+    const code = prompt('Enter your passcode to turn it off:')
+    if (!code || !s.apiKeyEnc) return
+    try {
+      await decryptKey(code, s.apiKeyEnc)
+      saveSettings({ apiKeyEnc: undefined })
+    } catch {
+      alert('Wrong passcode.')
+    }
+  }
 
   const testKey = async () => {
     setTest({ busy: true })
@@ -66,19 +105,35 @@ export default function SettingsView() {
     <div className="mx-auto max-w-xl space-y-6 p-4">
       <section>
         <h3 className="mb-2 text-sm font-semibold">OpenRouter API key</h3>
-        <div className="relative">
-          <input
-            type={show ? 'text' : 'password'}
-            value={s.apiKey}
-            onChange={(e) => saveSettings({ apiKey: e.target.value.trim() })}
-            placeholder="sk-or-v1-…"
-            autoComplete="off"
-            className={`${field} pr-10 font-mono`}
-          />
-          <button onClick={() => setShow(!show)} className="absolute right-2 top-2 text-mute" aria-label="Show key">
-            {show ? <EyeOff size={16} /> : <Eye size={16} />}
-          </button>
-        </div>
+        {s.apiKey ? (
+          <div className="flex items-center gap-2 rounded-xl border border-line bg-panel px-3 py-2">
+            <KeyRound size={14} className="text-brand" />
+            <span className="flex-1 font-mono text-sm text-mute">{maskKey(s.apiKey)}</span>
+            <button onClick={removeKey} className="text-xs text-red-400">
+              Remove
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={saveKey} className="flex gap-2">
+            <div className="relative flex-1">
+              <input
+                type={show ? 'text' : 'password'}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder="sk-or-v1-…"
+                autoComplete="off"
+                spellCheck={false}
+                className={`${field} pr-10 font-mono`}
+              />
+              <button type="button" onClick={() => setShow(!show)} className="absolute right-2 top-2 text-mute" aria-label="Show key while typing">
+                {show ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+            <button type="submit" disabled={!draft.trim()} className="rounded-xl bg-brand px-4 text-sm font-semibold text-ink disabled:opacity-40">
+              Save
+            </button>
+          </form>
+        )}
         <div className="mt-2 flex items-center gap-3 text-xs">
           <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer" className="flex items-center gap-1 text-brand">
             Get a free key <ExternalLink size={11} />
@@ -89,9 +144,59 @@ export default function SettingsView() {
         </div>
         {test.msg && <p className={`mt-2 text-xs ${test.ok ? 'text-brand' : 'text-red-400'}`}>{test.msg}</p>}
         <p className="mt-2 text-xs text-mute">
-          Stored only in this browser. On the free tier, NVIDIA logs prompts — don’t paste confidential work code or personal data.
+          Stored only on this device and sent only to openrouter.ai. Once saved it can’t be shown again. On the free tier, NVIDIA logs prompts — don’t paste
+          confidential work code or personal data.
         </p>
       </section>
+
+      {s.apiKey && (
+        <section>
+          <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold">
+            <Lock size={14} /> Passcode lock
+          </h3>
+          {s.apiKeyEnc ? (
+            <>
+              <p className="mb-2 text-xs text-mute">
+                On. Your key is stored encrypted and Nemo locks after 5 minutes in the background.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button onClick={lock} className="rounded-lg border border-line px-3 py-2 text-sm">
+                  Lock now
+                </button>
+                <button onClick={turnOffPasscode} className="rounded-lg px-3 py-2 text-sm text-red-400">
+                  Turn off passcode
+                </button>
+              </div>
+            </>
+          ) : (
+            <form onSubmit={setPasscode} className="space-y-2">
+              <p className="text-xs text-mute">
+                Encrypts your key so anyone who picks up your phone can’t use or copy it. Use at least 6 characters.
+              </p>
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={pass.a}
+                onChange={(e) => setPass({ ...pass, a: e.target.value })}
+                placeholder="New passcode"
+                className={field}
+              />
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={pass.b}
+                onChange={(e) => setPass({ ...pass, b: e.target.value })}
+                placeholder="Repeat passcode"
+                className={field}
+              />
+              <button type="submit" disabled={pass.busy} className="flex items-center gap-1.5 rounded-lg bg-brand px-3 py-2 text-sm font-semibold text-ink disabled:opacity-40">
+                {pass.busy && <Loader2 size={14} className="animate-spin" />} Turn on passcode
+              </button>
+              {pass.msg && <p className="text-xs text-red-400">{pass.msg}</p>}
+            </form>
+          )}
+        </section>
+      )}
 
       <section>
         <h3 className="mb-2 text-sm font-semibold">Model</h3>

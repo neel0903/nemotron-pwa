@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { CalendarCheck, Code2, MessageSquare, Settings as Cog, Zap } from 'lucide-react'
 import ChatView from './views/ChatView'
 import PlannerView from './views/PlannerView'
 import PromptsView from './views/PromptsView'
 import SettingsView from './views/SettingsView'
+import LockScreen from './components/LockScreen'
+import { isLocked, lock, useSettings } from './lib/settings'
 import type { Mode } from './lib/db'
 
 type Tab = 'chat' | 'dev' | 'planner' | 'prompts' | 'settings'
@@ -20,6 +22,20 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('chat')
   const [pending, setPending] = useState<{ mode: Mode; text: string } | null>(null)
   const goSettings = () => setTab('settings')
+  const settings = useSettings()
+
+  // Auto-lock when the app has been in the background for 5 minutes.
+  useEffect(() => {
+    let hiddenAt = 0
+    const onVis = () => {
+      if (document.hidden) hiddenAt = Date.now()
+      else if (hiddenAt && Date.now() - hiddenAt > 5 * 60_000) lock()
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => document.removeEventListener('visibilitychange', onVis)
+  }, [])
+
+  if (isLocked(settings)) return <LockScreen />
 
   return (
     <div className="safe-top flex h-full flex-col">
