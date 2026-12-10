@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Brain, ChevronDown, History, Mic, Plus, Send, Square, Trash2, X } from 'lucide-react'
+import { Brain, ChevronDown, FileText, History, Mic, Paperclip, Plus, Send, Square, Trash2, X } from 'lucide-react'
 import { db, uid, type Message, type Mode } from '../lib/db'
 import { streamChat, systemPrompt, type ChatMsg } from '../lib/openrouter'
 import { CHAT_SYSTEM, DEV_PRESETS, devSystem } from '../lib/presets'
 import { useSettings } from '../lib/settings'
 import Markdown from '../components/Markdown'
 import { useVoice, voiceSupported } from '../lib/voice'
+import { ACCEPT, MAX_FILES, VISION_MODEL, formatSize, readAttachment, toContent, type Attachment } from '../lib/attachments'
 
 interface Props {
   mode: Mode
@@ -33,6 +34,26 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
   const abortRef = useRef<AbortController | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [files, setFiles] = useState<Attachment[]>([])
+  const [attachMsg, setAttachMsg] = useState('')
+
+  const addFiles = async (list: FileList | null) => {
+    if (!list?.length) return
+    setAttachMsg('')
+    const room = MAX_FILES - files.length
+    if (list.length > room) setAttachMsg(`Up to ${MAX_FILES} files per message.`)
+    const added: Attachment[] = []
+    for (const f of Array.from(list).slice(0, Math.max(0, room))) {
+      try {
+        added.push(await readAttachment(f))
+      } catch (e) {
+        setAttachMsg((e as Error).message)
+      }
+    }
+    setFiles((cur) => [...cur, ...added])
+    if (fileRef.current) fileRef.current.value = ''
+  }
 
   const resize = () => {
     const el = taRef.current
@@ -61,15 +82,17 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
     if (el) el.scrollTop = el.scrollHeight
   }, [messages?.length, live?.content, live?.reasoning])
 
-  const send = async (text: string, forceNew = false) => {
+  const send = async (text: string, forceNew = false, withFiles: Attachment[] = []) => {
     const content = text.trim()
-    if (!content || live) return
+    if ((!content && !withFiles.length) || live) return
     voice.stop(true)
     if (!settings.apiKey) {
       goSettings()
       return
     }
     setInput('')
+    setFiles([])
+    setAttachMsg('')
 
     let convId = forceNew ? null : activeId
     const now = Date.now()
@@ -78,14 +101,21 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
       await db.conversations.add({
         id: convId,
         mode,
-        title: content.replace(/\s+/g, ' ').slice(0, 60),
+        title: (content || withFiles.map((f) => f.name).join(', ')).replace(/\s+/g, ' ').slice(0, 60),
         devPreset: mode === 'dev' ? preset : undefined,
         createdAt: now,
         updatedAt: now,
       })
       setActiveId(convId)
     }
-    const userMsg: Message = { id: uid(), conversationId: convId, role: 'user', content, createdAt: now }
+    const userMsg: Message = {
+      id: uid(),
+      conversationId: convId,
+      role: 'user',
+      content,
+      attachments: withFiles.length ? withFiles : undefined,
+      createdAt: now,
+    }
     await db.messages.add(userMsg)
 
     const history = await db.messages.where('conversationId').equals(convId).sortBy('createdAt')
@@ -95,8 +125,11 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
       ...history
         .filter((m) => !m.error)
         .slice(-HISTORY_LIMIT)
-        .map((m) => ({ role: m.role, content: m.content }) as ChatMsg),
+        .map((m) => ({ role: m.role, content: toContent(m.content, m.attachments) }) as ChatMsg),
     ]
+    // Pictures need a model that can see; switch automatically for this chat.
+    const hasImage = history.some((m) => m.attachments?.some((a) => a.kind === 'image'))
+    const model = hasImage ? VISION_MODEL : undefined
 
     const liveMsg: Live = { id: uid(), content: '', reasoning: '' }
     setLive(liveMsg)
@@ -118,6 +151,7 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
           },
         },
         ctrl.signal,
+        { model },
       )
     } catch (e) {
       if ((e as Error).name !== 'AbortError') {
@@ -133,6 +167,7 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
         content: liveMsg.content || '_(stopped)_',
         reasoning: liveMsg.reasoning || undefined,
         error: errored,
+        model,
         createdAt: Date.now(),
       })
       await db.conversations.update(convId, { updatedAt: Date.now() })
@@ -209,11 +244,15 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
         <div className="mx-auto flex max-w-3xl flex-col gap-4">
           {shown.map((m) =>
             m.role === 'user' ? (
-              <div key={m.id} className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-brand/15 px-3.5 py-2 text-sm">
-                {m.content}
+              <div key={m.id} className="ml-auto flex max-w-[85%] flex-col items-end gap-1.5">
+                {'attachments' in m && m.attachments && <AttachmentList items={m.attachments} />}
+                {m.content && (
+                  <div className="whitespace-pre-wrap rounded-2xl rounded-br-md bg-brand/15 px-3.5 py-2 text-sm">{m.content}</div>
+                )}
               </div>
             ) : (
               <div key={m.id} className="max-w-full">
+                {'model' in m && m.model && <div className="mb-1 text-[11px] text-mute">Read with {m.model.split('/')[1]} (can see pictures)</div>}
                 {m.reasoning && <Reasoning text={m.reasoning} streaming={'live' in m && !m.content} />}
                 {m.content ? (
                   <div className={'error' in m && m.error ? 'text-red-300' : ''}>
@@ -231,7 +270,24 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
       {/* Composer */}
       <div className="border-t border-line p-2">
         {voice.error && <p className="mx-auto mb-1 max-w-3xl px-1 text-xs text-red-400">{voice.error}</p>}
+        {attachMsg && <p className="mx-auto mb-1 max-w-3xl px-1 text-xs text-red-400">{attachMsg}</p>}
+        {files.length > 0 && (
+          <div className="mx-auto mb-1.5 flex max-w-3xl flex-wrap gap-1.5">
+            {files.map((f) => (
+              <AttachmentChip key={f.id} a={f} onRemove={() => setFiles((cur) => cur.filter((x) => x.id !== f.id))} />
+            ))}
+          </div>
+        )}
         <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-2xl border border-line bg-panel px-3 py-2">
+          <input ref={fileRef} type="file" multiple accept={ACCEPT} hidden onChange={(e) => void addFiles(e.target.files)} />
+          <button
+            onClick={() => fileRef.current?.click()}
+            disabled={!!live || files.length >= MAX_FILES}
+            className="rounded-full p-2 text-mute hover:text-white disabled:opacity-30"
+            aria-label="Attach files"
+          >
+            <Paperclip size={16} />
+          </button>
           <textarea
             ref={taRef}
             value={input}
@@ -242,7 +298,7 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !('ontouchstart' in window)) {
                 e.preventDefault()
-                void send(input)
+                void send(input, false, files)
               }
             }}
             rows={1}
@@ -264,8 +320,8 @@ export default function ChatView({ mode, pending, onPendingConsumed, goSettings 
             </button>
           ) : (
             <button
-              onClick={() => send(input)}
-              disabled={!input.trim()}
+              onClick={() => send(input, false, files)}
+              disabled={!input.trim() && !files.length}
               className="rounded-full bg-brand p-2 text-ink disabled:opacity-30"
               aria-label="Send"
             >
@@ -382,5 +438,49 @@ function EmptyState({
         </div>
       )}
     </div>
+  )
+}
+
+function AttachmentChip({ a, onRemove }: { a: Attachment; onRemove?: () => void }) {
+  return (
+    <div className="flex max-w-[220px] items-center gap-1.5 rounded-xl border border-line bg-panel py-1 pl-1 pr-2 text-xs">
+      {a.kind === 'image' ? (
+        <img src={a.dataUrl} alt="" className="h-8 w-8 rounded-lg object-cover" />
+      ) : (
+        <div className="grid h-8 w-8 place-items-center rounded-lg bg-white/5 text-brand">
+          <FileText size={16} />
+        </div>
+      )}
+      <div className="min-w-0">
+        <div className="truncate">{a.name}</div>
+        <div className="text-[10px] text-mute">
+          {a.kind === 'pdf' ? 'PDF' : a.kind === 'image' ? 'Picture' : 'Text'} · {formatSize(a.size)}
+        </div>
+      </div>
+      {onRemove && (
+        <button onClick={onRemove} className="ml-1 text-mute hover:text-white" aria-label={`Remove ${a.name}`}>
+          <X size={14} />
+        </button>
+      )}
+    </div>
+  )
+}
+
+function AttachmentList({ items }: { items: Attachment[] }) {
+  const images = items.filter((a) => a.kind === 'image')
+  const others = items.filter((a) => a.kind !== 'image')
+  return (
+    <>
+      {images.length > 0 && (
+        <div className="flex flex-wrap justify-end gap-1.5">
+          {images.map((a) => (
+            <img key={a.id} src={a.dataUrl} alt={a.name} className="max-h-48 max-w-[200px] rounded-xl border border-line object-cover" />
+          ))}
+        </div>
+      )}
+      {others.map((a) => (
+        <AttachmentChip key={a.id} a={a} />
+      ))}
+    </>
   )
 }

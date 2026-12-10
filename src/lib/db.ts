@@ -1,4 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie'
+import type { Attachment } from './attachments'
 
 export type Mode = 'chat' | 'dev'
 
@@ -18,6 +19,8 @@ export interface Message {
   content: string
   reasoning?: string
   error?: boolean
+  attachments?: Attachment[]
+  model?: string // set when a different model than the default answered (e.g. for pictures)
   createdAt: number
 }
 

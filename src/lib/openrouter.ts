@@ -1,8 +1,9 @@
 import { getSettings } from './settings'
+import type { ContentPart } from './attachments'
 
 export interface ChatMsg {
   role: 'system' | 'user' | 'assistant'
-  content: string
+  content: string | ContentPart[]
 }
 
 export interface StreamHandlers {
@@ -17,18 +18,22 @@ export async function streamChat(
   messages: ChatMsg[],
   handlers: StreamHandlers,
   signal?: AbortSignal,
+  opts: { model?: string } = {},
 ): Promise<void> {
   const s = getSettings()
   if (!s.apiKey) throw new Error('Add your OpenRouter API key in Settings first.')
 
   const body: Record<string, unknown> = {
-    model: s.model,
+    model: opts.model ?? s.model,
     messages,
     stream: true,
     temperature: s.temperature,
   }
   if (s.reasoning === 'off') body.reasoning = { enabled: false }
   else body.reasoning = { effort: s.reasoning }
+  // PDFs: use OpenRouter's free text extractor.
+  const hasPdf = messages.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'file'))
+  if (hasPdf) body.plugins = [{ id: 'file-parser', pdf: { engine: 'pdf-text' } }]
 
   const res = await fetch(ENDPOINT, {
     method: 'POST',
